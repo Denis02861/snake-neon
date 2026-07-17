@@ -1,60 +1,128 @@
-// Neon Snake — базовая механика + неоновый визуал
+// Neon Snake — v2 (day 2): типы еды, комбо, скины, препятствия
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-const CELL = 24;                     // размер клетки
-const COLS = canvas.width / CELL;    // 20
-const ROWS = canvas.height / CELL;   // 20
-const TICK_MS = 110;                 // скорость (мс между шагами)
+const CELL = 24;
+const COLS = canvas.width / CELL;
+const ROWS = canvas.height / CELL;
+const BASE_TICK = 110;
 
-// Состояние игры
+// --- типы еды ---
+// weight = вероятность спавна (условная)
+const FOOD_TYPES = {
+  DOT:   { color: '#ff2bd6', glow: '#ff2bd6', score: 1, weight: 60, radius: 0.42, label: '' },
+  STAR:  { color: '#ffd700', glow: '#ffd700', score: 5, weight: 8,  radius: 0.55, label: '★' },
+  BOMB:  { color: '#ff2a2a', glow: '#ff5a5a', score: 0, weight: 12, radius: 0.48, label: '✕', special: 'bomb' },
+  BOLT:  { color: '#00e5ff', glow: '#00e5ff', score: 2, weight: 10, radius: 0.48, label: '⚡', special: 'speed' },
+  SNAIL: { color: '#39ff14', glow: '#39ff14', score: 2, weight: 10, radius: 0.48, label: '~',  special: 'slow' },
+};
+const TYPE_KEYS = Object.keys(FOOD_TYPES);
+
+// --- скины (визуальный лут за очки) ---
+const SKINS = [
+  { name: 'RAINBOW', from: 0,    hueShift: 8,  headGlow: 22 },
+  { name: 'FIRE',    from: 30,   hueShift: 0,  headGlow: 26, tint: 15 },   // оранжево-красный
+  { name: 'ICE',     from: 100,  hueShift: 0,  headGlow: 26, tint: 195 },  // голубой
+  { name: 'GOLD',    from: 250,  hueShift: 0,  headGlow: 30, tint: 48 },   // жёлтый
+];
+
+// --- состояние ---
 const state = {
   snake: [],
   dir: { x: 1, y: 0 },
   nextDir: { x: 1, y: 0 },
-  food: null,
+  foods: [],       // до 3 еды одновременно
+  walls: [],
   score: 0,
   best: parseInt(localStorage.getItem('neon-snake-best') || '0', 10),
   running: false,
   lastTick: 0,
-  hue: 180, // начальный оттенок радужной змейки
+  tickMs: BASE_TICK,
+  tickBoostUntil: 0,   // до этого timestamp скорость иная
+  hue: 180,
+  comboCount: 0,
+  comboMult: 1,
+  comboUntil: 0,
+  toasts: [],
+  particles: [],
+  wallsSpawned: 0,
+  skinIdx: 0,
 };
 
-// UI
+// --- UI ---
 const $score = document.getElementById('score');
 const $best = document.getElementById('best');
 const $finalScore = document.getElementById('final-score');
 const $finalBest = document.getElementById('final-best');
 const $menu = document.getElementById('menu');
 const $gameover = document.getElementById('gameover');
-
 $best.textContent = state.best;
 
 // --- игра ---
 
 function reset() {
-  state.snake = [
-    { x: 8, y: 10 },
-    { x: 7, y: 10 },
-    { x: 6, y: 10 },
-  ];
+  state.snake = [{ x: 8, y: 10 }, { x: 7, y: 10 }, { x: 6, y: 10 }];
   state.dir = { x: 1, y: 0 };
   state.nextDir = { x: 1, y: 0 };
+  state.foods = [];
+  state.walls = [];
+  state.wallsSpawned = 0;
   state.score = 0;
   state.hue = 180;
-  spawnFood();
+  state.comboCount = 0;
+  state.comboMult = 1;
+  state.comboUntil = 0;
+  state.tickMs = BASE_TICK;
+  state.tickBoostUntil = 0;
+  state.toasts = [];
+  state.particles = [];
+  state.skinIdx = 0;
+  // 3 еды сразу
+  for (let i = 0; i < 3; i++) spawnFood();
   updateHud();
 }
 
+function occupied(x, y) {
+  if (state.snake.some(s => s.x === x && s.y === y)) return true;
+  if (state.foods.some(f => f.x === x && f.y === y)) return true;
+  if (state.walls.some(w => w.x === x && w.y === y)) return true;
+  return false;
+}
+
+function pickFoodType() {
+  const total = TYPE_KEYS.reduce((s, k) => s + FOOD_TYPES[k].weight, 0);
+  let r = Math.random() * total;
+  for (const k of TYPE_KEYS) {
+    r -= FOOD_TYPES[k].weight;
+    if (r <= 0) return k;
+  }
+  return 'DOT';
+}
+
 function spawnFood() {
-  while (true) {
+  for (let tries = 0; tries < 100; tries++) {
     const x = Math.floor(Math.random() * COLS);
     const y = Math.floor(Math.random() * ROWS);
-    if (!state.snake.some(s => s.x === x && s.y === y)) {
-      state.food = { x, y };
+    if (!occupied(x, y)) {
+      state.foods.push({ x, y, type: pickFoodType(), born: performance.now() });
       return;
     }
+  }
+}
+
+function spawnWall() {
+  for (let tries = 0; tries < 200; tries++) {
+    const x = Math.floor(Math.random() * COLS);
+    const y = Math.floor(Math.random() * ROWS);
+    // не в голове/шее/еде и не в сторонах где сразу столкнётся
+    if (occupied(x, y)) continue;
+    const head = state.snake[0];
+    if (Math.hypot(x - head.x, y - head.y) < 3) continue;
+    state.walls.push({ x, y, born: performance.now() });
+    state.wallsSpawned++;
+    addToast('WALL +1', '#ff2bd6');
+    return;
   }
 }
 
@@ -63,36 +131,130 @@ function updateHud() {
   $best.textContent = state.best;
 }
 
+function addToast(text, color) {
+  state.toasts.push({ text, color, born: performance.now(), life: 1200 });
+}
+
+function addParticles(x, y, color, count = 12) {
+  const cx = x * CELL + CELL / 2;
+  const cy = y * CELL + CELL / 2;
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = 1 + Math.random() * 3;
+    state.particles.push({
+      x: cx, y: cy,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      color, life: 500 + Math.random() * 400, born: performance.now(),
+    });
+  }
+}
+
+function currentTickMs() {
+  const now = performance.now();
+  if (now < state.tickBoostUntil) return state.tickMs;
+  state.tickMs = BASE_TICK;
+  return BASE_TICK;
+}
+
+function applySkinByScore() {
+  let idx = 0;
+  for (let i = 0; i < SKINS.length; i++) {
+    if (state.score >= SKINS[i].from) idx = i;
+  }
+  if (idx !== state.skinIdx) {
+    state.skinIdx = idx;
+    addToast(`SKIN: ${SKINS[idx].name}`, '#00e5ff');
+  }
+}
+
+function eatFood(food) {
+  const t = FOOD_TYPES[food.type];
+  const now = performance.now();
+
+  if (food.type === 'BOMB') {
+    // штраф: убрать 3 сегмента (game over если <=1)
+    for (let i = 0; i < 3 && state.snake.length > 1; i++) state.snake.pop();
+    state.comboCount = 0;
+    state.comboMult = 1;
+    state.comboUntil = 0;
+    addToast('BOMB -3', '#ff2a2a');
+    addParticles(food.x, food.y, '#ff2a2a', 20);
+    if (state.snake.length <= 1) return gameOver();
+    return true; // еду убираем но змейка НЕ растёт
+  }
+
+  // комбо (только для не-бомб)
+  state.comboCount++;
+  if (now < state.comboUntil) {
+    if (state.comboCount >= 10) state.comboMult = 3;
+    else if (state.comboCount >= 5) state.comboMult = 2;
+  } else {
+    state.comboMult = 1;
+    if (state.comboCount >= 5) state.comboMult = 2;
+    if (state.comboCount >= 10) state.comboMult = 3;
+  }
+  state.comboUntil = now + 10000;
+
+  const gained = t.score * state.comboMult;
+  state.score += gained;
+  state.hue = (state.hue + 25) % 360;
+
+  if (state.comboMult > 1) addToast(`COMBO x${state.comboMult}  +${gained}`, '#ffd700');
+  else if (food.type !== 'DOT') addToast(`+${gained}`, t.color);
+
+  addParticles(food.x, food.y, t.color, 14);
+
+  if (t.special === 'speed') {
+    state.tickMs = 65;
+    state.tickBoostUntil = now + 5000;
+    addToast('SPEED ⚡', '#00e5ff');
+  }
+  if (t.special === 'slow') {
+    state.tickMs = 180;
+    state.tickBoostUntil = now + 5000;
+    addToast('SLOW ~', '#39ff14');
+  }
+
+  if (state.score > state.best) {
+    state.best = state.score;
+    localStorage.setItem('neon-snake-best', String(state.best));
+  }
+  applySkinByScore();
+
+  // добавить стену каждые 30 очков
+  if (Math.floor(state.score / 30) > state.wallsSpawned) spawnWall();
+
+  updateHud();
+  return false; // еду убираем, змейка растёт
+}
+
 function tick() {
   state.dir = state.nextDir;
   const head = state.snake[0];
   const nx = head.x + state.dir.x;
   const ny = head.y + state.dir.y;
 
-  // выход за границы
-  if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) {
-    return gameOver();
-  }
-  // столкновение с телом
-  if (state.snake.some(s => s.x === nx && s.y === ny)) {
-    return gameOver();
-  }
+  if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) return gameOver();
+  if (state.snake.some(s => s.x === nx && s.y === ny)) return gameOver();
+  if (state.walls.some(w => w.x === nx && w.y === ny)) return gameOver();
 
-  const newHead = { x: nx, y: ny };
-  state.snake.unshift(newHead);
+  state.snake.unshift({ x: nx, y: ny });
 
-  // еда съедена?
-  if (nx === state.food.x && ny === state.food.y) {
-    state.score += 1;
-    state.hue = (state.hue + 25) % 360;
-    if (state.score > state.best) {
-      state.best = state.score;
-      localStorage.setItem('neon-snake-best', String(state.best));
-    }
-    updateHud();
+  const foodIdx = state.foods.findIndex(f => f.x === nx && f.y === ny);
+  if (foodIdx >= 0) {
+    const food = state.foods[foodIdx];
+    state.foods.splice(foodIdx, 1);
+    const skipGrow = eatFood(food);
+    if (skipGrow) state.snake.pop(); // бомба: без роста
     spawnFood();
   } else {
     state.snake.pop();
+  }
+
+  // сброс комбо по таймауту
+  if (performance.now() > state.comboUntil) {
+    state.comboMult = 1;
+    state.comboCount = 0;
   }
 }
 
@@ -112,63 +274,87 @@ function drawGrid() {
   ctx.strokeStyle = 'rgba(0, 229, 255, 0.06)';
   ctx.lineWidth = 1;
   for (let x = 0; x <= COLS; x++) {
-    ctx.beginPath();
-    ctx.moveTo(x * CELL, 0);
-    ctx.lineTo(x * CELL, canvas.height);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, canvas.height); ctx.stroke();
   }
   for (let y = 0; y <= ROWS; y++) {
-    ctx.beginPath();
-    ctx.moveTo(0, y * CELL);
-    ctx.lineTo(canvas.width, y * CELL);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(canvas.width, y * CELL); ctx.stroke();
   }
 }
 
-function drawFood() {
-  const f = state.food;
-  const cx = f.x * CELL + CELL / 2;
-  const cy = f.y * CELL + CELL / 2;
-  // пульсация: 0..1 по синусу
-  const pulse = 0.7 + 0.3 * Math.sin(performance.now() / 200);
-  const r = (CELL / 2 - 4) * pulse;
+function drawWalls() {
+  state.walls.forEach(w => {
+    const x = w.x * CELL, y = w.y * CELL;
+    ctx.save();
+    ctx.shadowColor = '#ff2bd6';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(255, 43, 214, 0.85)';
+    roundRect(ctx, x + 2, y + 2, CELL - 4, CELL - 4, 4);
+    ctx.fill();
+    ctx.restore();
+  });
+}
 
-  ctx.save();
-  ctx.shadowColor = '#ff2bd6';
-  ctx.shadowBlur = 20;
-  ctx.fillStyle = '#fff';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
+function drawFoods() {
+  const now = performance.now();
+  state.foods.forEach(f => {
+    const t = FOOD_TYPES[f.type];
+    const cx = f.x * CELL + CELL / 2;
+    const cy = f.y * CELL + CELL / 2;
+    const pulse = 0.7 + 0.3 * Math.sin((now + f.born) / 200);
+    const r = CELL * t.radius * pulse;
 
-  ctx.shadowBlur = 40;
-  ctx.fillStyle = '#ff2bd6';
-  ctx.globalAlpha = 0.6;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+    ctx.save();
+    ctx.shadowColor = t.glow;
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = t.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // белое ядро
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // лейбл (★, ⚡, ~, ✕)
+    if (t.label) {
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = t.glow;
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(t.label, cx, cy + 1);
+    }
+    ctx.restore();
+  });
 }
 
 function drawSnake() {
+  const skin = SKINS[state.skinIdx];
   state.snake.forEach((seg, i) => {
     const cx = seg.x * CELL + CELL / 2;
     const cy = seg.y * CELL + CELL / 2;
-    // радужная змейка: каждый сегмент своего оттенка
-    const hue = (state.hue + i * 8) % 360;
+    let hue;
+    if (skin.tint !== undefined) {
+      hue = (skin.tint + i * 3) % 360;
+    } else {
+      hue = (state.hue + i * skin.hueShift) % 360;
+    }
     const color = `hsl(${hue}, 100%, 60%)`;
     const glow = `hsl(${hue}, 100%, 70%)`;
 
     ctx.save();
     ctx.shadowColor = glow;
-    ctx.shadowBlur = i === 0 ? 22 : 14;
+    ctx.shadowBlur = i === 0 ? skin.headGlow : 14;
     ctx.fillStyle = color;
     const size = CELL - 4;
-    const r = 6; // скруглённые углы
-    roundRect(ctx, cx - size / 2, cy - size / 2, size, size, r);
+    roundRect(ctx, cx - size / 2, cy - size / 2, size, size, 6);
     ctx.fill();
-
-    // светящееся ядро головы
     if (i === 0) {
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#fff';
@@ -178,6 +364,60 @@ function drawSnake() {
     }
     ctx.restore();
   });
+}
+
+function drawParticles() {
+  const now = performance.now();
+  state.particles = state.particles.filter(p => now - p.born < p.life);
+  state.particles.forEach(p => {
+    const age = (now - p.born) / p.life;
+    const alpha = 1 - age;
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.94; p.vy *= 0.94;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function drawToasts() {
+  const now = performance.now();
+  state.toasts = state.toasts.filter(t => now - t.born < t.life);
+  state.toasts.forEach((t, i) => {
+    const age = (now - t.born) / t.life;
+    const alpha = 1 - age;
+    const y = 60 + age * -30 + i * 22;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = t.color;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = t.color;
+    ctx.font = 'bold 16px Orbitron, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(t.text, canvas.width / 2, y);
+    ctx.restore();
+  });
+}
+
+function drawComboBar() {
+  const now = performance.now();
+  if (state.comboMult <= 1 || now >= state.comboUntil) return;
+  const left = (state.comboUntil - now) / 10000;
+  const w = canvas.width - 40;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.15)';
+  ctx.fillRect(20, canvas.height - 12, w, 6);
+  ctx.shadowColor = '#ffd700';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#ffd700';
+  ctx.fillRect(20, canvas.height - 12, w * left, 6);
+  ctx.restore();
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -192,8 +432,12 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function render() {
   drawGrid();
-  drawFood();
+  drawWalls();
+  drawFoods();
   drawSnake();
+  drawParticles();
+  drawComboBar();
+  drawToasts();
 }
 
 // --- главный цикл ---
@@ -201,7 +445,8 @@ function render() {
 function loop(now) {
   if (!state.running) return;
   if (!state.lastTick) state.lastTick = now;
-  if (now - state.lastTick >= TICK_MS) {
+  const t = currentTickMs();
+  if (now - state.lastTick >= t) {
     tick();
     state.lastTick = now;
   }
@@ -228,20 +473,15 @@ const KEY_MAP = {
 };
 
 function setDir(nd) {
-  // запретить разворот на 180°
   if (nd.x === -state.dir.x && nd.y === -state.dir.y) return;
   state.nextDir = nd;
 }
 
 window.addEventListener('keydown', (e) => {
   const nd = KEY_MAP[e.key];
-  if (nd) {
-    e.preventDefault();
-    setDir(nd);
-  }
+  if (nd) { e.preventDefault(); setDir(nd); }
 });
 
-// свайпы для мобильных
 let touchStart = null;
 canvas.addEventListener('touchstart', (e) => {
   const t = e.changedTouches[0];
@@ -252,18 +492,14 @@ canvas.addEventListener('touchend', (e) => {
   const t = e.changedTouches[0];
   const dx = t.clientX - touchStart.x;
   const dy = t.clientY - touchStart.y;
-  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
-  if (Math.abs(dx) > Math.abs(dy)) {
-    setDir({ x: dx > 0 ? 1 : -1, y: 0 });
-  } else {
-    setDir({ x: 0, y: dy > 0 ? 1 : -1 });
-  }
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) { touchStart = null; return; }
+  if (Math.abs(dx) > Math.abs(dy)) setDir({ x: dx > 0 ? 1 : -1, y: 0 });
+  else setDir({ x: 0, y: dy > 0 ? 1 : -1 });
   touchStart = null;
 }, { passive: true });
 
 document.getElementById('btn-start').addEventListener('click', start);
 document.getElementById('btn-restart').addEventListener('click', start);
 
-// нарисовать начальный кадр (за меню)
 reset();
 render();
