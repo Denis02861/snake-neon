@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Neon Snake — Змейка Неоновая</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" width="480" height="480"></canvas>
+
+    <div id="hud">
+      <div class="hud-item"><span class="lbl">SCORE</span><span id="score">0</span></div>
+      <div class="hud-item"><span class="lbl">BEST</span><span id="best">0</span></div>
+    </div>
+
+    <div id="menu" class="overlay">
+      <h1 class="neon-title">NEON<br><span>SNAKE</span></h1>
+      <p class="subtitle">стрелки · WASD · свайпы</p>
+      <button id="btn-start" class="neon-btn">ИГРАТЬ</button>
+    </div>
+
+    <div id="gameover" class="overlay hidden">
+      <h2 class="neon-title small">GAME<br><span>OVER</span></h2>
+      <div class="score-block">
+        <div><span class="lbl">SCORE</span><span id="final-score">0</span></div>
+        <div><span class="lbl">BEST</span><span id="final-best">0</span></div>
+      </div>
+      <button id="btn-restart" class="neon-btn">ЗАНОВО</button>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
