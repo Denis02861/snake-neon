@@ -32,6 +32,7 @@ const state = {
   snake: [],
   dir: { x: 1, y: 0 },
   nextDir: { x: 1, y: 0 },
+  dirQueue: [],    // очередь направлений (для быстрых серий свайпов)
   foods: [],       // до 3 еды одновременно
   walls: [],
   score: 0,
@@ -65,6 +66,7 @@ function reset() {
   state.snake = [{ x: 8, y: 10 }, { x: 7, y: 10 }, { x: 6, y: 10 }];
   state.dir = { x: 1, y: 0 };
   state.nextDir = { x: 1, y: 0 };
+  state.dirQueue = [];
   state.foods = [];
   state.walls = [];
   state.wallsSpawned = 0;
@@ -229,6 +231,10 @@ function eatFood(food) {
 }
 
 function tick() {
+  // если в очереди есть направления — берём первое
+  if (state.dirQueue.length > 0) {
+    state.nextDir = state.dirQueue.shift();
+  }
   state.dir = state.nextDir;
   const head = state.snake[0];
   const nx = head.x + state.dir.x;
@@ -472,9 +478,26 @@ const KEY_MAP = {
   ArrowRight: { x: 1, y: 0 }, d: { x: 1, y: 0 }, D: { x: 1, y: 0 },
 };
 
+// setDir: добавляет направление в очередь (макс 2), с проверкой на разворот
+// относительно ПОСЛЕДНЕГО направления в цепочке (dir + очередь), а не только текущего.
 function setDir(nd) {
-  if (nd.x === -state.dir.x && nd.y === -state.dir.y) return;
-  state.nextDir = nd;
+  // последнее известное направление (что применится дальше)
+  let last = state.dir;
+  if (state.dirQueue.length > 0) last = state.dirQueue[state.dirQueue.length - 1];
+  else last = state.nextDir;
+  // запрет разворота на 180°
+  if (nd.x === -last.x && nd.y === -last.y) return;
+  // не дублируем то же направление
+  if (nd.x === last.x && nd.y === last.y) return;
+  // если игра не идёт — нет смысла копить очередь
+  if (!state.running) return;
+  // если очередь пуста и до тика ещё далеко — обновляем nextDir (быстро применится)
+  if (state.dirQueue.length === 0) {
+    state.nextDir = nd;
+    return;
+  }
+  // копим в очередь (максимум 2 — чтобы змейка не улетала своим ходом)
+  if (state.dirQueue.length < 2) state.dirQueue.push(nd);
 }
 
 window.addEventListener('keydown', (e) => {
@@ -482,17 +505,28 @@ window.addEventListener('keydown', (e) => {
   if (nd) { e.preventDefault(); setDir(nd); }
 });
 
+// свайпы по ВСЕМУ экрану, а не только по canvas
 let touchStart = null;
-canvas.addEventListener('touchstart', (e) => {
+document.addEventListener('touchstart', (e) => {
+  // не мешаем нажатиям на кнопки/оверлеи
+  if (e.target.closest('button')) return;
   const t = e.changedTouches[0];
-  touchStart = { x: t.clientX, y: t.clientY };
+  touchStart = { x: t.clientX, y: t.clientY, t: performance.now() };
 }, { passive: true });
-canvas.addEventListener('touchend', (e) => {
+
+document.addEventListener('touchmove', (e) => {
+  // блокируем pull-to-refresh и скролл на всём экране пока идёт игра
+  if (state.running) e.preventDefault();
+}, { passive: false });
+
+document.addEventListener('touchend', (e) => {
   if (!touchStart) return;
+  if (e.target.closest('button')) { touchStart = null; return; }
   const t = e.changedTouches[0];
   const dx = t.clientX - touchStart.x;
   const dy = t.clientY - touchStart.y;
-  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) { touchStart = null; return; }
+  const THRESHOLD = 18;
+  if (Math.abs(dx) < THRESHOLD && Math.abs(dy) < THRESHOLD) { touchStart = null; return; }
   if (Math.abs(dx) > Math.abs(dy)) setDir({ x: dx > 0 ? 1 : -1, y: 0 });
   else setDir({ x: 0, y: dy > 0 ? 1 : -1 });
   touchStart = null;
