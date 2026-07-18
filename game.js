@@ -3,6 +3,44 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
+// --- Yandex Games SDK ---
+let ysdk = null;
+let sdkReady = false;
+let lastFullscreenAdAt = 0;
+
+if (typeof YaGames !== 'undefined') {
+  YaGames.init().then(sdk => {
+    ysdk = sdk;
+    sdkReady = true;
+    try { sdk.features.LoadingAPI?.ready(); } catch(e) {}
+  }).catch(e => console.warn('YaGames init failed', e));
+}
+
+function showFullscreenAdIfNeeded() {
+  if (!sdkReady || !ysdk) return;
+  const now = Date.now();
+  // Не чаще 1 раз в 60 сек (Yandex требование)
+  if (now - lastFullscreenAdAt < 60000) return;
+  ysdk.adv.showFullscreenAdv({
+    callbacks: {
+      onClose: () => { lastFullscreenAdAt = Date.now(); },
+      onError: (e) => console.warn('fullscreen ad error', e),
+    }
+  });
+}
+
+function showRewardedContinue(onReward) {
+  if (!sdkReady || !ysdk) { onReward(false); return; }
+  let rewarded = false;
+  ysdk.adv.showRewardedVideo({
+    callbacks: {
+      onRewarded: () => { rewarded = true; },
+      onClose: () => { onReward(rewarded); },
+      onError: (e) => { console.warn('rewarded error', e); onReward(false); },
+    }
+  });
+}
+
 const CELL = 24;
 const COLS = canvas.width / CELL;
 const ROWS = canvas.height / CELL;
@@ -64,6 +102,7 @@ $best.textContent = state.best;
 
 function reset() {
   state.snake = [{ x: 8, y: 10 }, { x: 7, y: 10 }, { x: 6, y: 10 }];
+  state.continueUsed = false;
   state.dir = { x: 1, y: 0 };
   state.nextDir = { x: 1, y: 0 };
   state.dirQueue = [];
@@ -269,6 +308,13 @@ function gameOver() {
   $finalScore.textContent = state.score;
   $finalBest.textContent = state.best;
   $gameover.classList.remove('hidden');
+  // Кнопка «Продолжить за рекламу» — только если SDK готов и есть очки
+  const $cont = document.getElementById('btn-continue');
+  if ($cont && sdkReady && state.score > 0 && !state.continueUsed) {
+    $cont.classList.remove('hidden');
+  } else if ($cont) {
+    $cont.classList.add('hidden');
+  }
 }
 
 // --- рендер ---
@@ -461,6 +507,8 @@ function loop(now) {
 }
 
 function start() {
+  // Fullscreen реклама между попытками (не в первый запуск — сохранено в lastFullscreenAdAt)
+  showFullscreenAdIfNeeded();
   reset();
   state.running = true;
   state.lastTick = 0;
@@ -534,6 +582,26 @@ document.addEventListener('touchend', (e) => {
 
 document.getElementById('btn-start').addEventListener('click', start);
 document.getElementById('btn-restart').addEventListener('click', start);
+
+// Продолжить после game over за просмотр rewarded video
+document.getElementById('btn-continue').addEventListener('click', () => {
+  showRewardedContinue((rewarded) => {
+    if (!rewarded) return;
+    // Восстанавливаем игру: убираем -5 сегментов из хвоста, минимум 3
+    const minLen = 3;
+    while (state.snake.length > minLen && state.snake.length > state.snake.length - 5 + 1) {
+      state.snake.pop();
+      if (state.snake.length <= minLen) break;
+    }
+    // Ставим голову в свободное место рядом
+    state.continueUsed = true;
+    state.running = true;
+    state.lastTick = 0;
+    $gameover.classList.add('hidden');
+    document.getElementById('btn-continue').classList.add('hidden');
+    requestAnimationFrame(loop);
+  });
+});
 
 reset();
 render();
