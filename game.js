@@ -583,18 +583,87 @@ document.addEventListener('touchend', (e) => {
 document.getElementById('btn-start').addEventListener('click', start);
 document.getElementById('btn-restart').addEventListener('click', start);
 
-// Продолжить после game over за просмотр rewarded video
+// Продолжить после game over за просмотр rewarded video —
+// респавним в свободном месте с безопасным направлением.
+function respawnAfterContinue() {
+  // 1. Выбираем длину: минимум 3, вычитаем 5 сегментов
+  const newLen = Math.max(3, state.snake.length - 5);
+
+  // 2. Находим безопасную клетку — центр или рядом с ним
+  const cx = Math.floor(COLS / 2);
+  const cy = Math.floor(ROWS / 2);
+
+  // Функция: есть ли препятствие в клетке (стены, еда трогать не надо)
+  const blocked = (x, y) => state.walls.some(w => w.x === x && w.y === y);
+
+  // Ищем свободное место в порядке: центр, потом по спирали наружу
+  let head = null;
+  const tried = new Set();
+  for (let r = 0; r < Math.max(COLS, ROWS); r++) {
+    for (let dy = -r; dy <= r && !head; dy++) {
+      for (let dx = -r; dx <= r && !head; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const x = cx + dx, y = cy + dy;
+        if (x < 1 || x >= COLS - 1 || y < 1 || y >= ROWS - 1) continue;
+        const key = `${x},${y}`;
+        if (tried.has(key)) continue;
+        tried.add(key);
+        if (blocked(x, y)) continue;
+        // Проверяем что можно вытянуть тело в одном из 4 направлений
+        for (const [dir, tailDx, tailDy] of [
+          [{x:1,y:0}, -1, 0],   // движемся вправо, хвост влево
+          [{x:-1,y:0}, 1, 0],   // движемся влево, хвост вправо
+          [{x:0,y:1}, 0, -1],   // движемся вниз, хвост вверх
+          [{x:0,y:-1}, 0, 1],   // движемся вверх, хвост вниз
+        ]) {
+          let ok = true;
+          const segs = [{x, y}];
+          for (let i = 1; i < newLen; i++) {
+            const sx = x + tailDx * i, sy = y + tailDy * i;
+            if (sx < 0 || sx >= COLS || sy < 0 || sy >= ROWS || blocked(sx, sy)) { ok = false; break; }
+            segs.push({x: sx, y: sy});
+          }
+          // Также проверяем что перед головой нет стены на 2 клетки вперёд
+          const front1 = {x: x + dir.x, y: y + dir.y};
+          const front2 = {x: x + dir.x * 2, y: y + dir.y * 2};
+          if (front1.x < 0 || front1.x >= COLS || front1.y < 0 || front1.y >= ROWS) ok = false;
+          if (ok && (blocked(front1.x, front1.y) || blocked(front2.x, front2.y))) ok = false;
+          if (ok) {
+            head = { segs, dir };
+            break;
+          }
+        }
+      }
+    }
+    if (head) break;
+  }
+
+  // Fallback: если ничего не нашли — просто в центр, направление вправо, без стен
+  if (!head) {
+    state.walls = []; // сносим стены как крайняя мера
+    head = {
+      segs: Array.from({length: newLen}, (_, i) => ({x: cx - i, y: cy})),
+      dir: {x: 1, y: 0}
+    };
+  }
+
+  state.snake = head.segs;
+  state.dir = head.dir;
+  state.nextDir = head.dir;
+  state.dirQueue = [];
+  state.comboCount = 0;
+  state.comboMult = 1;
+  state.comboUntil = 0;
+  state.tickMs = BASE_TICK;
+  state.tickBoostUntil = 0;
+  state.continueUsed = true;
+  addToast('CONTINUE!', '#39ff14');
+}
+
 document.getElementById('btn-continue').addEventListener('click', () => {
   showRewardedContinue((rewarded) => {
     if (!rewarded) return;
-    // Восстанавливаем игру: убираем -5 сегментов из хвоста, минимум 3
-    const minLen = 3;
-    while (state.snake.length > minLen && state.snake.length > state.snake.length - 5 + 1) {
-      state.snake.pop();
-      if (state.snake.length <= minLen) break;
-    }
-    // Ставим голову в свободное место рядом
-    state.continueUsed = true;
+    respawnAfterContinue();
     state.running = true;
     state.lastTick = 0;
     $gameover.classList.add('hidden');
