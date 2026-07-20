@@ -12,6 +12,13 @@ if (typeof YaGames !== 'undefined') {
   YaGames.init().then(sdk => {
     ysdk = sdk;
     sdkReady = true;
+    // Требование Yandex Games 2.14 — автоопределение языка через SDK
+    try {
+      const lang = sdk.environment?.i18n?.lang || 'ru';
+      // Игра пока только на русском — фиксируем факт запроса языка
+      // Для многоязычной версии здесь загрузятся переводы под lang.
+      window.__gameLang = lang;
+    } catch(e) { window.__gameLang = 'ru'; }
     try { sdk.features.LoadingAPI?.ready(); } catch(e) {}
   }).catch(e => console.warn('YaGames init failed', e));
 }
